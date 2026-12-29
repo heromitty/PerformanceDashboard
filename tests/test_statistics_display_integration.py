@@ -146,7 +146,9 @@ class StatisticsDisplayIntegrationTests(unittest.TestCase):
 
         with patch.object(app.st, "dataframe") as dataframe:
             app._render_overview(current, previous, "Mean", stats_by_key)
-        overview = dataframe.call_args.args[0].data
+        styled = dataframe.call_args.args[0]
+        overview = styled.data
+        self.assertIn("#ffd6d6", styled.to_html())
         self.assertEqual(overview.loc["L_Stage01", "FrameTime"], "23.33 ms (+55.56%)")
         self.assertEqual(overview.loc["L_Stage01", "GT超過"], "2 (+2)")
         self.assertEqual(overview.loc["L_Stage01", "RT超過"], "0 (0)")
@@ -154,6 +156,7 @@ class StatisticsDisplayIntegrationTests(unittest.TestCase):
         with patch.object(app.st, "dataframe") as dataframe:
             app._render_statistics(current["L_Stage01"], previous["L_Stage01"], stats_by_key)
         detail = dataframe.call_args.args[0].data
+        self.assertNotIn("height", dataframe.call_args.kwargs)
         self.assertEqual(detail.loc["FrameTime", "Mean Current"], "23.33 ms")
         self.assertEqual(detail.loc["FrameTime", "Median Current"], "20.00 ms")
         self.assertEqual(detail.loc["FrameTime", "Max Current"], "40.00 ms")
