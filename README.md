@@ -24,6 +24,12 @@ SanitizedData/
 
 `RawData/`、`SanitizedData/`、`HeatmapCache/`、`StatisticsCache/`はGit管理対象外です。Dashboardは`SanitizedData/`からRevision / Levelを列挙し、統計値は事前生成された`StatisticsCache/`から読み込みます。DashboardはCSVの統計計算やStatisticsCacheの生成を行いません。グラフとヒートマップも事前生成されたCache画像を表示します。
 
+## Levelの比較
+
+メインページでCurrentとPreviousを個別に選び、StatisticでLevel一覧と推移の処理時間を切り替えます。各Levelの推移見出し横の「詳細」を押すと、選択した両RevisionのMean / Median / Max / P95と変化率を確認できます。
+
+フレーム推移グラフと4指標のヒートマップは左がCurrent、右がPreviousです。取得できない値や画像はN/Aになります。「戻る」で選択を維持したまま一覧に戻り、上部のリンクから直前のLevelへ移動できます。
+
 ## Revision推移グラフ
 
 レベル一覧の直後に、Revision間で処理負荷がいつ変化したかを確認するための推移グラフをLevelごとに表示します。対象は`SanitizedData/`に実際に存在する全Revisionと、全Revisionに存在するLevelの集合です。Revision番号は数値の昇順で並び、Current / Previousの選択には依存しません。元CSVが存在する計測だけを対象とし、JSONだけが残ったキャッシュは表示対象にしません。

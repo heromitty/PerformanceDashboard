@@ -92,6 +92,45 @@ class StatisticsDisplayIntegrationTests(unittest.TestCase):
         self.assertEqual(missing, 0)
         return measurements, stats_by_key
 
+    def test_detail_page_from_generated_statistics(self):
+        from streamlit.testing.v1 import AppTest
+
+        def dashboard():
+            import app
+            app.main()
+
+        self._generate_and_load()
+        with patch.object(app, "SANITIZED_DATA_ROOT", self.input_root), patch.object(
+            app, "STATISTICS_CACHE_ROOT", self.cache_root
+        ), patch.object(app, "GRAPH_CACHE_ROOT", self.graph_root), patch.object(
+            app, "HEATMAP_CACHE_ROOT", self.root / "HeatmapCache"
+        ):
+            page = AppTest.from_function(dashboard, default_timeout=15).run()
+            self.assertFalse(page.exception)
+            self.assertEqual([h.value for h in page.subheader], ["L_Stage01", "L_Stage02"])
+            page.radio[0].set_value("Median").run()
+            page.button(key="detail:L_Stage01").click().run()
+            self.assertFalse(page.exception)
+            detail = page.dataframe[0].value
+            self.assertEqual(detail.loc["FrameTime", "Mean Current"], "23.33 ms")
+            self.assertEqual(detail.loc["FrameTime", "Mean Previous"], "15.00 ms")
+            self.assertEqual(detail.loc["FrameTime", "Mean 増減率"], "+55.56%")
+            self.assertEqual(detail.loc["FrameTime", "P95 Current"], "38.00 ms")
+
+    def test_detail_with_one_missing_measurement(self):
+        measurements, stats = self._generate_and_load()
+        item = next(m for m in measurements if m.revision_number == 300000 and m.level_name == "L_Stage01")
+        for current, previous, side in [(item, None, "Current"), (None, item, "Previous")]:
+            with patch.object(app.st, "dataframe") as dataframe:
+                app._render_statistics(current, previous, stats)
+            table = dataframe.call_args.args[0].data
+            self.assertEqual(list(table.columns), [
+                f"{metric} {column}" for metric in ("Mean", "Median", "Max", "P95")
+                for column in ("Current", "Previous", "増減率")
+            ])
+            self.assertEqual(table.loc["FrameTime", f"Mean {side}"], "23.33 ms")
+            self.assertEqual(table.loc["FrameTime", "Mean 増減率"], "N/A")
+
     def test_generated_json_flows_through_overview_detail_and_trend(self):
         measurements, stats_by_key = self._generate_and_load()
         current = {

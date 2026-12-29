@@ -26,7 +26,6 @@ SANITIZED_DATA_ROOT = ROOT / "SanitizedData"
 GRAPH_CACHE_ROOT = ROOT / "GraphCache"
 HEATMAP_CACHE_ROOT = ROOT / "HeatmapCache"
 STATISTICS_CACHE_ROOT = ROOT / "StatisticsCache"
-DASHBOARD_IMAGE_WIDTH = 700
 HEATMAP_METRICS = {
     "FrameTime": "FrameTime",
     "GameThread": "GameThreadTime",
@@ -269,7 +268,7 @@ def _render_overview(
 
 
 def _render_statistics(
-    current_item: Measurement,
+    current_item: Measurement | None,
     previous_item: Measurement | None,
     stats_by_key: dict[tuple[str, str], dict[str, object] | None] | None = None,
 ) -> None:
@@ -301,22 +300,17 @@ def _render_statistics(
     st.dataframe(styled, width="stretch")
 
 
-def _render_cached_image(title: str, current_path: Path | None, previous_path: Path | None) -> None:
-    st.subheader(title)
-    choice = st.radio(
-        f"{title}表示対象",
-        ("Current", "Previous"),
-        horizontal=True,
-        key=f"{title}_revision_choice",
-    )
-    path = current_path if choice == "Current" else previous_path
-    if path is None or not path.exists():
-        if title == "フレーム推移グラフ":
-            st.info("グラフが生成されていません。generate_graphs.py を実行してください。")
-        else:
-            st.info("Heatmapがありません。")
-        return
-    st.image(str(path), width=DASHBOARD_IMAGE_WIDTH)
+def _render_cached_image(current: Path | None, previous: Path | None) -> None:
+    for column, path in zip(st.columns(2), (current, previous)):
+        with column:
+            try:
+                if path is not None and path.is_file():
+                    st.image(str(path), width="stretch")
+                else:
+                    st.text("N/A")
+            except Exception:
+                # Keep subsequent cells visible if Streamlit cannot decode this PNG.
+                st.warning("N/A（画像を読み込めませんでした）")
 
 
 def _heatmap_cache_path(item: Measurement, metric: str) -> Path:
@@ -325,63 +319,66 @@ def _heatmap_cache_path(item: Measurement, metric: str) -> Path:
     )
 
 
-def _render_performance_heatmap(
-    level: str,
-    current_item: Measurement,
-    previous_item: Measurement | None,
-) -> None:
+def _comparison_labels() -> None:
+    left, right = st.columns(2)
+    left.text(f"Current : {st.session_state.current_revision}")
+    right.text(f"Previous: {st.session_state.previous_revision or 'N/A'}")
+
+
+def _render_performance_heatmap(current: Measurement | None, previous: Measurement | None) -> None:
     st.subheader("ヒートマップ")
-    metric = st.radio(
-        "計測項目",
-        tuple(HEATMAP_METRICS),
-        horizontal=True,
-        key=f"performance_heatmap_metric_{level}",
-    )
-    revision_options = ("Current", "Previous") if previous_item else ("Current",)
-    revision_choice = st.radio(
-        "Revision",
-        revision_options,
-        horizontal=True,
-        key=f"performance_heatmap_revision_{level}",
-    )
-    if previous_item is None:
-        st.info("Previous revisionにこのLevelのHeatmapはありません。")
-
-    selected_item = current_item if revision_choice == "Current" else previous_item
-    if selected_item is None:
-        st.info("Previous revisionにこのLevelは存在しません。")
-        return
-
-    heatmap_path = _heatmap_cache_path(selected_item, metric)
-    if not heatmap_path.exists():
-        st.warning(
-            "Performance Heatmapがまだ生成されていません。"
-            "generate_heatmaps.pyを実行してください。"
+    _comparison_labels()
+    for metric in HEATMAP_METRICS:
+        st.markdown(f"**{metric}**")
+        _render_cached_image(
+            _heatmap_cache_path(current, metric) if current else None,
+            _heatmap_cache_path(previous, metric) if previous else None,
         )
-        st.caption(
-            f"Revision={selected_item.revision_folder} / Level={level} / "
-            f"Metric={metric} / 期待されるPNG: {heatmap_path}"
-        )
-        return
-    st.image(str(heatmap_path), width=DASHBOARD_IMAGE_WIDTH)
 
 
-def _render_detail(
-    level: str,
-    current_items: dict[str, Measurement],
-    previous_items: dict[str, Measurement],
-    stats_by_key: dict[tuple[str, str], dict[str, object] | None] | None = None,
-) -> None:
-    current_item = current_items[level]
-    previous_item = previous_items.get(level)
-    st.subheader(f"Level詳細: {level}")
-    _render_statistics(current_item, previous_item, stats_by_key)
+def _render_detail(measurements: list[Measurement]) -> None:
+    state = st.session_state
+    level = state.detail_level
+    st.button("戻る", on_click=_back_to_main)
+    st.header(level)
+    _comparison_labels()
+    targets = {
+        item.revision_folder: item for item in measurements
+        if item.level_name == level
+        and item.revision_folder in (state.current_revision, state.previous_revision)
+    }
+    current = targets.get(state.current_revision)
+    previous = targets.get(state.previous_revision)
+    if not targets:
+        st.info("このLevelは選択中のCurrent・Previousのどちらにもありません。"
+                "メインページへ戻り、別のRevisionを選択してください。")
+    stats = _page_statistics(list(targets.values()))
+    st.subheader("Level詳細")
+    _render_statistics(current, previous, stats)
+    st.subheader("フレーム推移グラフ")
+    _comparison_labels()
+    _render_cached_image(
+        current.graph_cache_path if current else None,
+        previous.graph_cache_path if previous else None,
+    )
+    _render_performance_heatmap(current, previous)
 
-    current_graph = current_item.graph_cache_path
-    previous_graph = previous_item.graph_cache_path if previous_item else None
-    _render_cached_image("フレーム推移グラフ", current_graph, previous_graph)
 
-    _render_performance_heatmap(level, current_item, previous_item)
+def _open_detail(level: str) -> None:
+    st.session_state.detail_level = level
+    st.session_state.view = "detail"
+
+
+def _back_to_main() -> None:
+    st.session_state.view = "main"
+
+
+def _save_selection(name: str) -> None:
+    st.session_state[name] = st.session_state["_" + name]
+
+
+def _level_anchor(level: str) -> str:
+    return "level-" + level.encode("utf-8").hex()
 
 
 def _trend_levels(measurements: list[Measurement]) -> list[str]:
@@ -517,7 +514,9 @@ def _render_revision_trends(
         time_data, over_budget_data = _trend_data(
             measurements, stats_by_key, level_name, statistic
         )
-        st.subheader(level_name)
+        heading, action = st.columns([4, 1], vertical_alignment="center")
+        heading.subheader(level_name, anchor=_level_anchor(level_name))
+        action.button("詳細", key=f"detail:{level_name}", on_click=_open_detail, args=(level_name,))
         if time_data["actual_value"].notna().any():
             st.altair_chart(_time_trend_chart(time_data), width="stretch")
         else:
@@ -530,7 +529,10 @@ def _render_revision_trends(
 
 def main() -> None:
     st.set_page_config(page_title="UE5 Performance Dashboard", layout="wide")
-    st.title("UE5 Performance Dashboard")
+
+    if st.session_state.get("view") == "detail" and not SANITIZED_DATA_ROOT.exists():
+        _render_detail([])
+        return
 
     try:
         revisions = discover_revisions(SANITIZED_DATA_ROOT)
@@ -542,6 +544,18 @@ def main() -> None:
         st.error(f"データ探索に失敗しました: {exc}")
         st.stop()
 
+    st.session_state.setdefault("view", "main")
+    st.session_state.setdefault("detail_level", None)
+    st.session_state.setdefault("statistic", "Mean")
+    if st.session_state.view == "detail" and st.session_state.detail_level:
+        _render_detail(measurements)
+        return
+
+    st.session_state.view = "main"
+    _render_main_page([revision.folder_name for revision in revisions], measurements)
+
+
+def _page_statistics(measurements: list[Measurement]) -> dict[tuple[str, str], dict[str, object] | None]:
     stats_by_key, missing_statistics_cache_count = _load_statistics_for_measurements(
         measurements
     )
@@ -552,6 +566,15 @@ def main() -> None:
             "generate_statistics.py を実行してください。"
         )
 
+    return stats_by_key
+
+
+def _render_main_page(revision_names: list[str], measurements: list[Measurement]) -> None:
+    st.title("UE5 Performance Dashboard")
+    level = st.session_state.detail_level
+    if level and level in _trend_levels(measurements):
+        st.markdown(f"[{level} のRevision推移グラフへ移動](#{_level_anchor(level)})")
+
     invalid_dirs = [
         path.name
         for path in SANITIZED_DATA_ROOT.iterdir()
@@ -560,28 +583,33 @@ def main() -> None:
     if invalid_dirs:
         st.warning(f"Revision形式でないフォルダを除外しました: {', '.join(invalid_dirs)}")
 
-    if not revisions:
+    if not revision_names:
         st.warning("有効なRevisionがありません。")
         return
 
-    revision_names = [revision.folder_name for revision in revisions]
     _initialize_revision_selection(revision_names)
+    for name in ("current_revision", "previous_revision", "statistic"):
+        st.session_state["_" + name] = st.session_state[name]
     current_revision = st.selectbox(
         "Current Revision",
         revision_names,
-        key="current_revision",
+        key="_current_revision", on_change=_save_selection, args=("current_revision",),
     )
     previous_revision = st.selectbox(
         "Previous Revision",
         revision_names if len(revision_names) >= 2 else [None],
         format_func=lambda value: "N/A" if value is None else value,
         disabled=len(revision_names) < 2,
-        key="previous_revision",
+        key="_previous_revision", on_change=_save_selection, args=("previous_revision",),
     )
     st.write(f"Current : `{current_revision}`")
     st.write(f"Previous: `{previous_revision or 'N/A'}`")
 
-    statistic = st.radio("Statistic", ("Mean", "Median", "Max"), horizontal=True, index=0)
+    statistic = st.radio(
+        "Statistic", ("Mean", "Median", "Max"), horizontal=True,
+        key="_statistic", on_change=_save_selection, args=("statistic",),
+    )
+    stats_by_key = _page_statistics(measurements)
     current_items = _revision_measurements(measurements, current_revision)
     previous_items = _revision_measurements(measurements, previous_revision) if previous_revision else {}
 
@@ -595,12 +623,6 @@ def main() -> None:
 
     st.divider()
     _render_revision_trends(measurements, stats_by_key, statistic)
-
-    if not current_items:
-        return
-    st.divider()
-    selected_level = st.selectbox("詳細を表示するLevel", sorted(current_items))
-    _render_detail(selected_level, current_items, previous_items, stats_by_key)
 
 
 if __name__ == "__main__":
