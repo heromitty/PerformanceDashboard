@@ -53,6 +53,31 @@ class NavigationTests(unittest.TestCase):
     def revisions(self):
         return [box.value for box in self.at.selectbox]
 
+    def test_overview_height(self):
+        levels = [f"L_{i:03}" for i in range(100)]
+        folder = self.data / "Rev1_test"
+        (folder / "L_Old-test.csv").unlink()
+        for level in levels:
+            (folder / f"{level}-test.csv").touch()
+        for revision, expected in [(3, ["L_Stage01"]), (1, levels),
+                                   (2, ["L_Stage01", "L_Stage02"])]:
+            with patch.object(app.st, "dataframe", wraps=app.st.dataframe) as table:
+                self.at.selectbox[0].select(f"Rev{revision}_test").run()
+            self.assertFalse(self.at.exception)
+            self.assertEqual(list(self.at.dataframe[0].value.index), expected)
+            self.assertEqual(table.call_args.kwargs["height"], "content")
+
+    def test_overview_height_limit_and_empty(self):
+        with patch.object(app.st, "dataframe") as table, patch.object(app.st, "info") as info:
+            app._render_overview({}, {}, "Mean")
+            info.assert_called_once()
+            table.assert_not_called()
+            for count, height in [(30, "content"), (284, "content"), (285, 10013), (300, 10538)]:
+                items = dict.fromkeys(map(str, range(count)))
+                app._render_overview(items, {}, "Mean")
+                self.assertEqual(len(table.call_args.args[0].data), count)
+                self.assertEqual(table.call_args.kwargs["height"], height)
+
     def test_navigation(self):
         at = self.at
         self.assertEqual(self.revisions(), ["Rev3_test", "Rev2_test"])

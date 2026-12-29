@@ -263,7 +263,12 @@ def _render_overview(
     table = pd.DataFrame(rows).set_index("Level")
     style_table = pd.DataFrame(styles).set_index("Level")
     styled = table.style.apply(lambda _: style_table.to_numpy(), axis=None)
-    st.dataframe(styled, width="stretch", hide_index=False)
+    # Streamlit 1.67 defaults at 16px: 35px per row and header, 2px border + 1px rounding.
+    full_height = (len(table) + 1) * 35 + 3
+    if full_height <= 10_000:
+        st.dataframe(styled, width="stretch", height="content", hide_index=False)
+    else:
+        st.dataframe(styled, width="stretch", height=full_height, row_height=35, hide_index=False)
     st.caption("セル内はCurrent値とPrevious比です。増加は負荷悪化、減少は改善を示します。")
 
 
